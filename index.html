@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="theme-color" content="#7B68EE"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+<meta name="apple-mobile-web-app-title" content="AudioX"/>
+<title>AudioX — Voice Recorder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500;600&display=swap"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:'DM Sans',sans-serif;background:linear-gradient(145deg,#FFF8F0 0%,#F0F4FF 50%,#F5FFF8 100%);min-height:100vh;overflow-x:hidden}
+input[type=range]{-webkit-appearance:none;appearance:none;outline:none}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;cursor:pointer}
+::-webkit-scrollbar{width:4px}::-webkit-scrollbar-thumb{background:#E2E8F0;border-radius:4px}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,107,107,.4),0 8px 32px rgba(255,107,107,.4)}70%{box-shadow:0 0 0 20px rgba(255,107,107,0),0 8px 32px rgba(255,107,107,.4)}100%{box-shadow:0 0 0 0 rgba(255,107,107,0),0 8px 32px rgba(255,107,107,.4)}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes fadeDown{from{opacity:0;transform:translate(-50%,-10px)}to{opacity:1;transform:translateX(-50%)}}
+@keyframes slideUp{from{transform:translateY(100%)}to{transform:none}}
+@keyframes cdPop{0%{transform:scale(0.8);opacity:0}50%{transform:scale(1.1)}100%{transform:scale(1);opacity:1}}
+.pulse-anim{animation:pulse 1.5s infinite}
+.fadein{animation:fadeIn .4s ease}
+.slideup{animation:slideUp .3s ease}
+.fade-toast{animation:fadeDown .3s ease}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script type="text/babel">
+
+const {useState,useEffect,useRef,useCallback,useMemo}=React;
+
+// ── Constants ──────────────────────────────────────────────────────────────
+const STYLES=[
+  {name:"Standard",color:"#7B68EE"},{name:"Warm",color:"#FF8E53"},
+  {name:"Crisp",color:"#45B7D1"},{name:"Podcast",color:"#06D6A0"},
+  {name:"Amped",color:"#FF6B6B"},{name:"Airy",color:"#C77DFF"},
+];
+const STYLE_EQ={
+  Standard:{bass:0,mid:0,treble:0},Warm:{bass:4,mid:-1,treble:-2},
+  Crisp:{bass:-2,mid:1,treble:5},Podcast:{bass:2,mid:3,treble:1},
+  Amped:{bass:6,mid:-2,treble:4},Airy:{bass:-3,mid:0,treble:6},
+};
+const CARD_COLORS=["#FF6B6B","#FF8E53","#7B68EE","#06D6A0","#45B7D1","#C77DFF","#FF6B9D","#FFD166"];
+const BAR_COLORS=["#FF6B6B","#FF8E53","#FFA94D","#FFD166","#06D6A0","#4ECDC4","#45B7D1","#7B68EE","#FF6B9D","#C77DFF"];
+const ALL_TAGS=[
+  {name:"Voice Note",color:"#7B68EE",icon:"🗒️"},{name:"Podcast",color:"#06D6A0",icon:"🎙️"},
+  {name:"Meeting",color:"#45B7D1",icon:"💼"},{name:"Music",color:"#FF8E53",icon:"🎵"},
+  {name:"Lecture",color:"#C77DFF",icon:"📚"},{name:"Interview",color:"#FF6B6B",icon:"🎤"},
+  {name:"Idea",color:"#FFD166",icon:"💡"},{name:"Personal",color:"#FF6B9D",icon:"🔒"},
+];
+const ENHANCE_PRESETS=[
+  {name:"Voice Clarity",icon:"🎙️",color:"#7B68EE",desc:"Cleaner vocals, reduced muddiness",
+   settings:{hpf:120,presFreq:2500,presGain:4,brillFreq:8000,brillGain:1,compress:{threshold:-20,knee:10,ratio:4,attack:0.003,release:0.15},outputGain:1.2}},
+  {name:"Broadcast",icon:"📻",color:"#FF8E53",desc:"Professional radio-quality voice",
+   settings:{hpf:80,presFreq:1200,presGain:3,brillFreq:10000,brillGain:2,compress:{threshold:-16,knee:6,ratio:6,attack:0.001,release:0.1},outputGain:1.4}},
+  {name:"Studio Pro",icon:"🎛️",color:"#06D6A0",desc:"Warm, full-spectrum studio sound",
+   settings:{hpf:60,presFreq:3000,presGain:3,brillFreq:12000,brillGain:3,compress:{threshold:-18,knee:8,ratio:3,attack:0.005,release:0.2},outputGain:1.3}},
+  {name:"Deep Voice",icon:"🔊",color:"#FF6B6B",desc:"Rich bass, warm low-end boost",
+   settings:{hpf:50,presFreq:800,presGain:2,brillFreq:6000,brillGain:-1,compress:{threshold:-22,knee:12,ratio:3,attack:0.008,release:0.25},outputGain:1.1,bassBoost:{freq:120,gain:5}}},
+];
+const SPEEDS=[0.5,0.75,1,1.25,1.5,2];
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+const fmt  = s=>`${String(Math.floor(s/60)).padStart(2,"0")}:${String(Math.floor(s)%60).padStart(2,"0")}`;
+const fmtD = s=>s<60?`${Math.round(s)}s`:`${Math.floor(s/60)}m ${Math.round(s)%60}s`;
+const fmtT = d=>new Date(d).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+
+// ── WAV Encoder ────────────────────────────────────────────────────────────
+function audioBufferToWav(buf){
+  const nc=buf.numberOfChannels,sr=buf.sampleRate,len=buf.length;
+  const ab=new ArrayBuffer(44+len*nc*2);const v=new DataView(ab);
+  const ws=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  ws(0,"RIFF");v.setUint32(4,36+len*nc*2,true);ws(8,"WAVE");ws(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,nc,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*nc*2,true);
+  v.setUint16(32,nc*2,true);v.setUint16(34,16,true);
+  ws(36,"data");v.setUint32(40,len*nc*2,true);
+  let off=44;
+  for(let i=0;i<len;i++) for(let c=0;c<nc;c++){
+    const s=Math.max(-1,Math.min(1,buf.getChannelData(c)[i]));
+    v.setInt16(off,s<0?s*0x8000:s*0x7FFF,true);off+=2;
+  }
+  return new Blob([ab],{type:"audio/wav"});
+}
+
+// ── Demo Blob ──────────────────────────────────────────────────────────────
+function makeDemoBlob(sec=3){
+  const sr=22050,len=sr*sec;
+  const ab=new ArrayBuffer(44+len*2);const v=new DataView(ab);
+  const ws=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  ws(0,"RIFF");v.setUint32(4,36+len*2,true);ws(8,"WAVE");ws(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);
+  v.setUint16(32,2,true);v.setUint16(34,16,true);
+  ws(36,"data");v.setUint32(40,len*2,true);
+  let off=44;
+  for(let i=0;i<len;i++){
+    const t=i/sr,s=(Math.sin(2*Math.PI*220*t)*0.3+Math.sin(2*Math.PI*440*t)*0.2)*0.5;
+    v.setInt16(off,Math.max(-32767,Math.min(32767,s*32767)),true);off+=2;
+  }
+  return new Blob([ab],{type:"audio/wav"});
+}
+
+// ── Voice Enhancer ─────────────────────────────────────────────────────────
+async function applyEnhancement(url,preset){
+  const res=await fetch(url);const ab=await res.arrayBuffer();
+  const tmpAC=new(window.AudioContext||window.webkitAudioContext)();
+  const origBuf=await tmpAC.decodeAudioData(ab);await tmpAC.close();
+  const sr=origBuf.sampleRate,nc=origBuf.numberOfChannels,len=origBuf.length;
+  const p=preset.settings;
+  const oac=new OfflineAudioContext(nc,len,sr);
+  const src=oac.createBufferSource();src.buffer=origBuf;
+  const hpf=oac.createBiquadFilter();hpf.type="highpass";hpf.frequency.value=p.hpf;hpf.Q.value=0.7;
+  const bass=oac.createBiquadFilter();bass.type="lowshelf";bass.frequency.value=200;
+  bass.gain.value=p.bassBoost?p.bassBoost.gain:0;
+  const pres=oac.createBiquadFilter();pres.type="peaking";
+  pres.frequency.value=p.presFreq;pres.gain.value=p.presGain;pres.Q.value=1.5;
+  const brill=oac.createBiquadFilter();brill.type="highshelf";
+  brill.frequency.value=p.brillFreq;brill.gain.value=p.brillGain;
+  const comp=oac.createDynamicsCompressor();
+  comp.threshold.value=p.compress.threshold;comp.knee.value=p.compress.knee;
+  comp.ratio.value=p.compress.ratio;comp.attack.value=p.compress.attack;comp.release.value=p.compress.release;
+  const gain=oac.createGain();gain.gain.value=p.outputGain||1;
+  src.connect(hpf);hpf.connect(bass);bass.connect(pres);pres.connect(brill);brill.connect(comp);comp.connect(gain);gain.connect(oac.destination);
+  src.start(0);
+  const rendered=await oac.startRendering();
+  return audioBufferToWav(rendered);
+}
+
+// ── WaveformBars ───────────────────────────────────────────────────────────
+function WaveformBars({isRecording,analyser}){
+  const canvasRef=useRef(null);
+  const animRef=useRef(null);
+  const barsRef=useRef(Array.from({length:48},()=>0.05));
+  useEffect(()=>{
+    const canvas=canvasRef.current;if(!canvas)return;
+    const ctx=canvas.getContext("2d");const bars=48;
+    const draw=()=>{
+      const W=canvas.width,H=canvas.height;ctx.clearRect(0,0,W,H);const bw=W/bars-2;
+      const t=Date.now()/1000;
+      if(isRecording&&analyser){
+        const d=new Uint8Array(analyser.frequencyBinCount);analyser.getByteFrequencyData(d);
+        for(let i=0;i<bars;i++){const raw=d[Math.floor(i/bars*d.length*0.6)]/255;barsRef.current[i]=barsRef.current[i]*0.7+raw*0.3;}
+      } else if(isRecording){
+        for(let i=0;i<bars;i++){
+          const w=Math.abs(Math.sin(t*3+i*0.3))*0.5+Math.abs(Math.sin(t*5+i*0.5))*0.3+Math.abs(Math.sin(t*2+i*0.7))*0.2;
+          barsRef.current[i]=barsRef.current[i]*0.6+w*0.4;
+        }
+      } else {for(let i=0;i<bars;i++)barsRef.current[i]=barsRef.current[i]*0.9+0.005;}
+      for(let i=0;i<bars;i++){
+        const h=Math.max(4,barsRef.current[i]*H*0.85),x=i*(bw+2),y=(H-h)/2;
+        ctx.beginPath();ctx.roundRect(x,y,bw,h,bw/2);
+        ctx.fillStyle=isRecording?BAR_COLORS[i%BAR_COLORS.length]:"#E2E8F0";
+        ctx.globalAlpha=isRecording?0.85+barsRef.current[i]*0.15:0.4;ctx.fill();ctx.globalAlpha=1;
+      }
+      animRef.current=requestAnimationFrame(draw);
+    };
+    draw();return()=>cancelAnimationFrame(animRef.current);
+  },[isRecording,analyser]);
+  return <canvas ref={canvasRef} width={560} height={90} style={{width:"100%",height:90}}/>;
+}
+
+// ── MiniWave ───────────────────────────────────────────────────────────────
+function MiniWave({color,seed=0}){
+  const pts=Array.from({length:20},(_,i)=>Math.abs(Math.sin(i*0.8+seed))*16+4);
+  return(
+    <svg width="52" height="24" viewBox="0 0 60 24">
+      {pts.map((h,i)=><rect key={i} x={i*3} y={(24-h)/2} width="2" height={h} rx="1" fill={color} opacity="0.75"/>)}
+    </svg>
+  );
+}
+
+// ── SeekWaveform ───────────────────────────────────────────────────────────
+function SeekWaveform({duration,progress,color,onSeek}){
+  const bars=40;
+  const pts=useMemo(()=>Array.from({length:bars},(_,i)=>Math.abs(Math.sin(i*0.7+1))*0.65+0.2),[]);
+  const pct=duration>0?Math.min(1,(progress||0)/duration):0;
+  const handleClick=useCallback(e=>{
+    const rect=e.currentTarget.getBoundingClientRect();
+    const ratio=(e.clientX-rect.left)/rect.width;
+    onSeek&&onSeek(ratio*duration);
+  },[duration,onSeek]);
+  return(
+    <div onClick={handleClick} style={{cursor:"pointer",userSelect:"none",padding:"4px 0"}}>
+      <svg width="100%" height="56" viewBox={`0 0 ${bars*10} 56`} preserveAspectRatio="none">
+        {pts.map((h,i)=>{
+          const barPct=(i+0.5)/bars;
+          return(
+            <rect key={i} x={i*10+2} y={(56-h*50)/2} width="7" height={h*50} rx="3"
+              fill={barPct<=pct?color:"#E2E8F0"} opacity={barPct<=pct?0.9:0.45}/>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+// ── TrimWave ───────────────────────────────────────────────────────────────
+function TrimWave({duration,start,end,color,onStart,onEnd}){
+  const bars=36;const pts=Array.from({length:bars},(_,i)=>Math.abs(Math.sin(i*0.6))*0.7+0.15);
+  const sp=start/Math.max(duration,1),ep=end/Math.max(duration,1);
+  return(
+    <div style={{position:"relative",marginTop:8}}>
+      <svg width="100%" height="48" viewBox={`0 0 ${bars*10} 48`} preserveAspectRatio="none">
+        {pts.map((h,i)=>{
+          const p=i/bars,a=p>=sp&&p<=ep;
+          return <rect key={i} x={i*10+2} y={(48-h*40)/2} width="7" height={h*40} rx="3" fill={a?color:"#E2E8F0"} opacity={a?0.85:0.4}/>;
+        })}
+      </svg>
+      <div style={{position:"absolute",top:0,bottom:0,left:`${sp*100}%`,right:`${(1-ep)*100}%`,
+        background:color+"22",borderLeft:`2px solid ${color}`,borderRight:`2px solid ${color}`,pointerEvents:"none"}}/>
+      <div style={{display:"flex",gap:10,marginTop:10}}>
+        {[["START",start,v=>onStart(Math.min(Number(v),end-1))],["END",end,v=>onEnd(Math.max(Number(v),start+1))]].map(([l,v,fn])=>(
+          <div key={l} style={{flex:1}}>
+            <div style={{fontSize:10,color:"#94A3B8",fontWeight:700,marginBottom:2}}>{l}</div>
+            <input type="range" min={0} max={duration} step={1} value={v} onChange={e=>fn(e.target.value)} style={{width:"100%",accentColor:color}}/>
+            <div style={{fontSize:12,fontWeight:700,color:"#334155",textAlign:"center"}}>{fmt(v)}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{textAlign:"center",fontSize:11,color:"#94A3B8",marginTop:2}}>After trim: <b>{fmt(end-start)}</b></div>
+    </div>
+  );
+}
+
+// ── EQSlider ───────────────────────────────────────────────────────────────
+function EQSlider({label,value,onChange,color}){
+  return(
+    <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:4,flex:1}}>
+      <div style={{fontSize:10,fontWeight:700,color:"#334155",letterSpacing:0.5,textTransform:"uppercase"}}>{label}</div>
+      <div style={{position:"relative",height:90,width:28,display:"flex",alignItems:"center",justifyContent:"center"}}>
+        <div style={{position:"absolute",top:0,bottom:0,width:4,background:"#E2E8F0",borderRadius:4,left:"50%",transform:"translateX(-50%)"}}/>
+        <div style={{position:"absolute",width:4,background:color,borderRadius:4,left:"50%",transform:"translateX(-50%)",
+          ...(value>=0?{bottom:"50%",height:`${value/12*50}%`}:{top:"50%",height:`${Math.abs(value)/12*50}%`})}}/>
+        <div style={{position:"absolute",top:"50%",width:12,height:2,background:"#CBD5E1",borderRadius:1,left:"50%",transform:"translate(-50%,-50%)"}}/>
+        <input type="range" min={-12} max={12} step={1} value={value} onChange={e=>onChange(Number(e.target.value))}
+          style={{position:"absolute",writingMode:"vertical-lr",direction:"rtl",width:90,height:90,opacity:0,cursor:"pointer"}}/>
+      </div>
+      <div style={{fontSize:12,fontWeight:700,color:value===0?"#94A3B8":value>0?"#06D6A0":"#FF6B6B"}}>
+        {value>0?"+":""}{value}dB
+      </div>
+    </div>
+  );
+}
+
+// ── Badge ──────────────────────────────────────────────────────────────────
+function Badge({on}){
+  return <span style={{fontSize:10,fontWeight:600,padding:"2px 8px",borderRadius:99,
+    background:on?"linear-gradient(90deg,#06D6A0,#4ECDC4)":"#E2E8F0",color:on?"#fff":"#94A3B8"}}>
+    {on?"NR ON":"NR OFF"}</span>;
+}
+
+// ── Toggle ─────────────────────────────────────────────────────────────────
+function Toggle({on,onChange,disabled}){
+  return(
+    <button onClick={()=>!disabled&&onChange(!on)} disabled={disabled}
+      style={{width:46,height:26,borderRadius:99,border:"none",cursor:disabled?"not-allowed":"pointer",
+        background:on?"linear-gradient(90deg,#06D6A0,#4ECDC4)":"#E2E8F0",position:"relative",transition:"background .3s",flexShrink:0}}>
+      <div style={{position:"absolute",top:3,left:on?23:3,width:20,height:20,borderRadius:"50%",
+        background:"#fff",boxShadow:"0 2px 6px rgba(0,0,0,0.2)",transition:"left .3s"}}/>
+    </button>
+  );
+}
+
+// ── Toast ──────────────────────────────────────────────────────────────────
+function Toast({msg,color}){
+  if(!msg)return null;
+  return(
+    <div className="fade-toast" style={{position:"fixed",top:20,left:"50%",transform:"translateX(-50%)",zIndex:9999,
+      background:color||"#7B68EE",color:"#fff",borderRadius:99,padding:"10px 22px",
+      fontWeight:600,fontSize:13,boxShadow:`0 8px 24px ${color||"#7B68EE"}55`,whiteSpace:"nowrap",pointerEvents:"none"}}>
+      {msg}
+    </div>
+  );
+}
+
+// ── MAIN APP ───────────────────────────────────────────────────────────────
+function App(){
+  const [screen,setScreen]=useState("home");
+  const [isRecording,setIsRecording]=useState(false);
+  const [isPaused,setIsPaused]=useState(false);
+  const [timer,setTimer]=useState(0);
+  const [noiseRed,setNoiseRed]=useState(true);
+  const [activeStyle,setActiveStyle]=useState("Standard");
+  const [recordings,setRecordings]=useState([]);
+  const [analyser,setAnalyser]=useState(null);
+  const [countdown,setCountdown]=useState(0);
+  const [demoMode,setDemoMode]=useState(false);
+
+  // Edit modal
+  const [editRec,setEditRec]=useState(null);
+  const [editTab,setEditTab]=useState("eq");
+  const [editName,setEditName]=useState("");
+  const [editEQ,setEditEQ]=useState({bass:0,mid:0,treble:0});
+  const [trimStart,setTrimStart]=useState(0);
+  const [trimEnd,setTrimEnd]=useState(0);
+  const [trimming,setTrimming]=useState(false);
+  const [editTags,setEditTags]=useState([]);
+  const [enhancing,setEnhancing]=useState(false);
+  const [enhanceDone,setEnhanceDone]=useState(false);
+
+  // Player
+  const [playerRec,setPlayerRec]=useState(null);
+  const [playProgress,setPlayProgress]=useState({});
+  const [playingId,setPlayingId]=useState(null);
+  const [playSpeed,setPlaySpeed]=useState(1);
+
+  // Phase 3
+  const [searchQ,setSearchQ]=useState("");
+  const [importing,setImporting]=useState(false);
+  const [toast,setToast]=useState("");
+  const [toastColor,setToastColor]=useState("#7B68EE");
+
+  const fileInputRef=useRef(null);
+  const mediaRecRef=useRef(null);
+  const audioCtxRef=useRef(null);
+  const chunksRef=useRef([]);
+  const timerRef=useRef(null);
+  const timerValRef=useRef(0);
+  const playNodesRef=useRef({});
+  const progressRef=useRef(null);
+
+  const showToast=useCallback((msg,color="#7B68EE")=>{
+    setToast(msg);setToastColor(color);setTimeout(()=>setToast(""),2500);
+  },[]);
+
+  // Timer
+  useEffect(()=>{
+    if(isRecording&&!isPaused) timerRef.current=setInterval(()=>setTimer(t=>t+1),1000);
+    else clearInterval(timerRef.current);
+    return()=>clearInterval(timerRef.current);
+  },[isRecording,isPaused]);
+  useEffect(()=>{timerValRef.current=timer;},[timer]);
+
+  // Progress
+  useEffect(()=>{
+    if(playingId){
+      progressRef.current=setInterval(()=>{
+        const n=playNodesRef.current[playingId];
+        if(n?.ac) setPlayProgress(p=>({...p,[playingId]:(n.ac.currentTime-n.startTime)*n.speed+n.offset}));
+      },100);
+    } else clearInterval(progressRef.current);
+    return()=>clearInterval(progressRef.current);
+  },[playingId]);
+
+  // Start recording
+  const startRecording=useCallback(async()=>{
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({
+        audio:{noiseSuppression:noiseRed,echoCancellation:noiseRed,autoGainControl:true,sampleRate:48000}
+      });
+      const ac=new(window.AudioContext||window.webkitAudioContext)();
+      const src=ac.createMediaStreamSource(stream);
+      const an=ac.createAnalyser();an.fftSize=256;src.connect(an);
+      audioCtxRef.current=ac;setAnalyser(an);chunksRef.current=[];
+      const mr=new MediaRecorder(stream,{mimeType:"audio/webm"});
+      mr.ondataavailable=e=>{if(e.data.size>0)chunksRef.current.push(e.data);};
+      mr.onstop=()=>{
+        const blob=new Blob(chunksRef.current,{type:"audio/webm"});
+        const url=URL.createObjectURL(blob);
+        setRecordings(prev=>{
+          const rec={id:Date.now(),name:`Recording ${prev.length+1}`,url,blob,
+            duration:timerValRef.current||1,date:new Date(),style:activeStyle,nr:noiseRed,
+            color:CARD_COLORS[prev.length%CARD_COLORS.length],eq:{...STYLE_EQ[activeStyle]},
+            seed:Math.random()*100,tags:[],enhanced:false};
+          return [rec,...prev];
+        });
+        stream.getTracks().forEach(t=>t.stop());ac.close();setAnalyser(null);
+        showToast("✅ Recording saved!","#06D6A0");
+      };
+      mr.start(100);mediaRecRef.current=mr;
+      if(noiseRed){
+        let c=3;setCountdown(c);
+        const cd=setInterval(()=>{c--;
+          if(c<=0){clearInterval(cd);setCountdown(0);setIsRecording(true);setTimer(0);}
+          else setCountdown(c);
+        },1000);
+      } else {setIsRecording(true);setTimer(0);}
+    showToast("🖥️ Demo Mode — mic not found","#FF8E53");
+    }
+  },[noiseRed,activeStyle,showToast]);
+
+  const stopRecording=useCallback(()=>{
+    if(mediaRecRef.current?.state!=="inactive") mediaRecRef.current?.stop();
+    if(demoMode){
+      const dur=timerValRef.current||3;
+      const blob=makeDemoBlob(dur);const url=URL.createObjectURL(blob);
+      setRecordings(prev=>{
+        const rec={id:Date.now(),name:`Demo ${prev.length+1}`,url,blob,duration:dur,date:new Date(),
+          style:activeStyle,nr:noiseRed,color:CARD_COLORS[prev.length%CARD_COLORS.length],
+          eq:{...STYLE_EQ[activeStyle]},seed:Math.random()*100,tags:[],enhanced:false,demo:true};
+        return [rec,...prev];
+      });
+      showToast("💾 Demo saved!","#06D6A0");
+    }
+    setIsRecording(false);setIsPaused(false);setTimer(0);
+  },[demoMode,activeStyle,noiseRed,showToast]);
+
+  const togglePause=useCallback(()=>{
+    if(!demoMode&&mediaRecRef.current){
+      if(isPaused){mediaRecRef.current.resume();setIsPaused(false);}
+      else{mediaRecRef.current.pause();setIsPaused(true);}
+    } else setIsPaused(p=>!p);
+  },[isPaused,demoMode]);
+
+  // Import
+  const handleImport=useCallback(async e=>{
+    const file=e.target.files?.[0];if(!file)return;
+    setImporting(true);
+    try{
+      const url=URL.createObjectURL(file);
+      const audio=new Audio(url);
+      await new Promise(res=>{audio.onloadedmetadata=res;audio.onerror=res;});
+      const dur=Math.round(audio.duration)||10;
+      setRecordings(prev=>{
+        const ext=file.name.split(".").pop();
+        const rec={id:Date.now(),name:file.name.replace(`.${ext}`,""),url,blob:file,
+          duration:dur,date:new Date(),style:"Standard",nr:false,
+          color:CARD_COLORS[prev.length%CARD_COLORS.length],eq:{bass:0,mid:0,treble:0},
+          seed:Math.random()*100,tags:[],enhanced:false,imported:true};
+        return [rec,...prev];
+      });
+      showToast("📂 Imported!","#45B7D1");
+    }catch{showToast("❌ Import failed","#FF6B6B");}
+    setImporting(false);e.target.value="";
+  },[showToast]);
+
+  // Playback
+  const stopPlay=useCallback(id=>{
+    const n=playNodesRef.current[id];
+    if(n&&!n.demo){try{n.source.stop();}catch{}n.ac.close();}
+    delete playNodesRef.current[id];
+    setPlayingId(null);
+  },[]);
+
+  const startPlay=useCallback(async(rec,offset=0,speed=1)=>{
+    try{
+      const ac=new(window.AudioContext||window.webkitAudioContext)();
+      const res=await fetch(rec.url);const ab=await res.arrayBuffer();
+      const buf=await ac.decodeAudioData(ab);
+      const bass=ac.createBiquadFilter();bass.type="lowshelf";bass.frequency.value=200;bass.gain.value=rec.eq?.bass||0;
+      const mid=ac.createBiquadFilter();mid.type="peaking";mid.frequency.value=1000;mid.gain.value=rec.eq?.mid||0;mid.Q.value=1;
+      const tre=ac.createBiquadFilter();tre.type="highshelf";tre.frequency.value=4000;tre.gain.value=rec.eq?.treble||0;
+      const gain=ac.createGain();gain.gain.value=1;
+      const src=ac.createBufferSource();src.buffer=buf;src.playbackRate.value=speed;
+      src.connect(bass);bass.connect(mid);mid.connect(tre);tre.connect(gain);gain.connect(ac.destination);
+      const safeOff=Math.min(offset,buf.duration-0.1);
+      src.start(0,Math.max(0,safeOff));
+      src.onended=()=>{if(playNodesRef.current[rec.id]){stopPlay(rec.id);setPlayProgress(p=>({...p,[rec.id]:0}));}};
+      playNodesRef.current[rec.id]={source:src,ac,startTime:ac.currentTime,offset:safeOff,speed};
+      setPlayingId(rec.id);
+    }catch{
+      playNodesRef.current[rec.id]={demo:true,duration:rec.duration};
+      setPlayingId(rec.id);
+      setPlayProgress(p=>({...p,[rec.id]:offset}));
+    }
+  },[stopPlay]);
+
+  const togglePlay=useCallback(async rec=>{
+    if(playingId===rec.id){stopPlay(rec.id);return;}
+    if(playingId)stopPlay(playingId);
+    await startPlay(rec,playProgress[rec.id]||0,playSpeed);
+  },[playingId,playProgress,playSpeed,stopPlay,startPlay]);
+
+  const handleSeek=useCallback(async pos=>{
+    if(!playerRec)return;
+    const wasPlaying=playingId===playerRec.id;
+    if(wasPlaying)stopPlay(playerRec.id);
+    setPlayProgress(p=>({...p,[playerRec.id]:pos}));
+    if(wasPlaying)await startPlay(playerRec,pos,playSpeed);
+  },[playerRec,playingId,playSpeed,stopPlay,startPlay]);
+
+  const changeSpeed=useCallback(async spd=>{
+    setPlaySpeed(spd);
+    if(playingId&&playerRec&&playingId===playerRec.id){
+      const cur=playProgress[playerRec.id]||0;
+      stopPlay(playerRec.id);
+      await startPlay(playerRec,cur,spd);
+    }
+  },[playingId,playerRec,playProgress,stopPlay,startPlay]);
+
+  const skip=useCallback(async sec=>{
+    if(!playerRec)return;
+    const cur=playProgress[playerRec.id]||0;
+    const newPos=Math.max(0,Math.min(playerRec.duration,cur+sec));
+    await handleSeek(newPos);
+  },[playerRec,playProgress,handleSeek]);
+
+  // Edit
+  const openEdit=rec=>{
+    setEditRec(rec);setEditName(rec.name);setEditTab("eq");
+    setEditEQ({...rec.eq||{bass:0,mid:0,treble:0}});
+    setEditTags([...(rec.tags||[])]);
+    setTrimStart(0);setTrimEnd(rec.duration);setEnhanceDone(false);
+  };
+  const closeEdit=()=>{setEditRec(null);setTrimming(false);setEnhancing(false);};
+  const saveEdit=()=>{
+    setRecordings(prev=>prev.map(r=>r.id===editRec.id?{...r,name:editName,eq:{...editEQ},tags:[...editTags]}:r));
+    if(playerRec?.id===editRec.id)setPlayerRec(p=>({...p,name:editName,eq:{...editEQ},tags:[...editTags]}));
+    closeEdit();showToast("💾 Saved!","#7B68EE");
+  };
+
+  const applyTrim=async()=>{
+    if(!editRec)return;setTrimming(true);
+    try{
+      const res=await fetch(editRec.url);const ab=await res.arrayBuffer();
+      const dur=trimEnd-trimStart;
+      const ac=new OfflineAudioContext(1,Math.ceil(44100*dur),44100);
+      const buf=await ac.decodeAudioData(ab);
+      const src=ac.createBufferSource();src.buffer=buf;src.connect(ac.destination);
+      src.start(0,trimStart,dur);
+      const rendered=await ac.startRendering();
+      const wav=audioBufferToWav(rendered);const url=URL.createObjectURL(wav);
+      const updated={...editRec,url,blob:wav,duration:dur,name:editName,eq:{...editEQ}};
+      setRecordings(prev=>prev.map(r=>r.id===editRec.id?updated:r));
+      setEditRec(updated);setTrimStart(0);setTrimEnd(dur);
+      showToast("✂️ Trimmed!","#FF8E53");
+    }catch{showToast("❌ Trim failed","#FF6B6B");}
+    setTrimming(false);
+  };
+
+  const applyEnhance=async preset=>{
+    if(!editRec||enhancing)return;
+    setEnhancing(true);setEnhanceDone(false);
+    try{
+      const wav=await applyEnhancement(editRec.url,preset);
+      const url=URL.createObjectURL(wav);
+      const updated={...editRec,url,blob:wav,name:editName,eq:{...editEQ},enhanced:true,enhanceName:preset.name};
+      setRecordings(prev=>prev.map(r=>r.id===editRec.id?updated:r));
+      setEditRec(updated);setEnhanceDone(true);
+      showToast(`✨ ${preset.name} applied!`,preset.color);
+    }catch{showToast("❌ Enhance failed","#FF6B6B");}
+    setEnhancing(false);
+  };
+
+  const downloadRec=rec=>{
+    const a=document.createElement("a");
+    a.href=rec.url;a.download=`${rec.name}.wav`;a.click();
+    showToast("⬇️ Downloading…","#06D6A0");
+  };
+  const shareRec=async rec=>{
+    if(navigator.share){try{await navigator.share({title:rec.name,text:`AudioX: ${rec.name}`});return;}catch{}}
+    try{await navigator.clipboard.writeText(rec.name);showToast("📋 Copied!","#45B7D1");}
+    catch{showToast("📤 "+rec.name,"#45B7D1");}
+  };
+  const deleteRec=id=>{
+    if(playingId===id)stopPlay(id);
+    if(playerRec?.id===id)setPlayerRec(null);
+    setRecordings(prev=>prev.filter(r=>r.id!==id));
+    if(editRec?.id===id)closeEdit();
+    showToast("🗑️ Deleted","#FF6B6B");
+  };
+
+  // Stats
+  const stats=useMemo(()=>{
+    const total=recordings.length;
+    const totalSec=recordings.reduce((a,r)=>a+(r.duration||0),0);
+    const styleCount={};recordings.forEach(r=>{styleCount[r.style]=(styleCount[r.style]||0)+1;});
+    const topStyle=Object.entries(styleCount).sort((a,b)=>b[1]-a[1])[0];
+    const tagCount={};recordings.forEach(r=>(r.tags||[]).forEach(t=>{tagCount[t]=(tagCount[t]||0)+1;}));
+    const enhanced=recordings.filter(r=>r.enhanced).length;
+    return{total,totalSec,topStyle,tagCount,enhanced};
+  },[recordings]);
+
+  const filtered=recordings.filter(r=>{
+    if(!searchQ)return true;
+    const q=searchQ.toLowerCase();
+    return r.name.toLowerCase().includes(q)||r.style.toLowerCase().includes(q)||(r.tags||[]).some(t=>t.toLowerCase().includes(q));
+  });
+
+  // ── Styles ─────────────────────────────────────────────────────────────────
+  const C={
+    app:{fontFamily:"'DM Sans',sans-serif",minHeight:"100vh",paddingBottom:90,
+      background:"linear-gradient(145deg,#FFF8F0 0%,#F0F4FF 50%,#F5FFF8 100%)"},
+    hdr:{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"18px 16px 0",maxWidth:600,margin:"0 auto",width:"100%"},
+    logo:{fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:24,
+      background:"linear-gradient(90deg,#FF6B6B,#7B68EE,#06D6A0)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"},
+    navBar:{position:"fixed",bottom:0,left:0,right:0,background:"rgba(255,255,255,0.95)",
+      backdropFilter:"blur(12px)",borderTop:"1px solid #F1F5F9",display:"flex",
+      padding:"8px 0 env(safe-area-inset-bottom)",zIndex:50},
+    navBtn:(a,c)=>({flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2,
+      border:"none",cursor:"pointer",background:"none",padding:"4px 0"}),
+    navIcon:(a,c)=>({fontSize:20,filter:a?`drop-shadow(0 0 4px ${c}88)`:"none"}),
+    navLabel:(a,c)=>({fontSize:10,fontWeight:700,color:a?c:"#CBD5E1",transition:"color .2s"}),
+    card:{background:"#fff",borderRadius:24,padding:"20px",boxShadow:"0 6px 32px rgba(123,104,238,0.09)",marginBottom:12},
+    recBtn:(r)=>({width:80,height:80,borderRadius:"50%",border:"none",cursor:"pointer",fontSize:28,
+      display:"flex",alignItems:"center",justifyContent:"center",transition:"all .3s",
+      background:r?"linear-gradient(135deg,#FF6B6B,#FF8E53)":"linear-gradient(135deg,#7B68EE,#C77DFF)",
+      boxShadow:r?"0 8px 32px rgba(255,107,107,0.4)":"0 8px 32px rgba(123,104,238,0.4)"}),
+    ctrlBtn:c=>({width:40,height:40,borderRadius:"50%",border:"none",cursor:"pointer",background:c,
+      color:"#fff",fontSize:15,display:"flex",alignItems:"center",justifyContent:"center",boxShadow:`0 4px 12px ${c}55`}),
+    pill:(a,c)=>({padding:"6px 13px",borderRadius:99,border:`2px solid ${a?c:"#E2E8F0"}`,
+      background:a?c:"#fff",color:a?"#fff":"#64748B",fontWeight:600,fontSize:12,cursor:"pointer",transition:"all .2s"}),
+    recCard:c=>({background:"#fff",borderRadius:18,padding:"13px 14px",marginBottom:10,
+      display:"flex",alignItems:"center",gap:10,boxShadow:"0 3px 16px rgba(0,0,0,0.06)",borderLeft:`4px solid ${c}`}),
+    playBtn:c=>({width:36,height:36,borderRadius:"50%",border:"none",cursor:"pointer",background:c,
+      color:"#fff",fontSize:14,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}),
+    iconBtn:(bg,col)=>({width:30,height:30,borderRadius:"50%",border:"none",cursor:"pointer",
+      background:bg,color:col,fontSize:12,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}),
+    overlay:{position:"fixed",inset:0,background:"rgba(15,23,42,0.55)",zIndex:100,display:"flex",alignItems:"flex-end",justifyContent:"center"},
+    sheet:{width:"100%",maxWidth:600,background:"#fff",borderRadius:"28px 28px 0 0",
+      padding:"18px 20px 48px",maxHeight:"92vh",overflowY:"auto",
+      boxShadow:"0 -8px 40px rgba(0,0,0,0.15)"},
+    handle:{width:40,height:4,background:"#E2E8F0",borderRadius:2,margin:"0 auto 14px"},
+    tabBtn:(a,c)=>({flex:1,padding:"7px 3px",borderRadius:10,border:"none",cursor:"pointer",
+      background:a?c:"#F8FAFC",color:a?"#fff":"#94A3B8",fontWeight:700,fontSize:11,transition:"all .2s"}),
+    actBtn:(bg,c)=>({flex:1,padding:"11px",borderRadius:14,border:"none",cursor:"pointer",
+      background:bg,color:c,fontWeight:700,fontSize:13}),
+    sec:{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:16,color:"#1E293B",marginBottom:4},
+    sub:{fontSize:12,color:"#94A3B8",marginBottom:12},
+    search:{width:"100%",padding:"10px 16px",borderRadius:14,border:"1.5px solid #E2E8F0",
+      fontSize:14,outline:"none",background:"#F8FAFC",color:"#334155",marginBottom:12},
+    statCard:c=>({background:c+"11",borderRadius:18,padding:"16px",border:`1.5px solid ${c}33`,flex:1,minWidth:"42%"}),
+  };
+
+  const NAV=[
+    {id:"home",icon:"🎙",label:"Record",color:"#7B68EE"},
+    {id:"library",icon:"📁",label:"Library",color:"#06D6A0"},
+    {id:"stats",icon:"📊",label:"Stats",color:"#FF8E53"},
+  ];
+
+  return(
+    <div style={C.app}>
+      <Toast msg={toast} color={toastColor}/>
+      <input ref={fileInputRef} type="file" accept="audio/*" style={{display:"none"}} onChange={handleImport}/>
+
+      {/* Countdown */}
+      {countdown>0&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(255,255,255,0.94)",
+          display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",zIndex:200}}>
+          <div style={{fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:110,lineHeight:1,
+            background:"linear-gradient(135deg,#7B68EE,#C77DFF)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",
+            animation:"cdPop .4s ease"}}>{countdown}</div>
+          <div style={{fontSize:14,color:"#94A3B8",marginTop:10}}>🤫 Stay quiet — measuring noise…</div>
+        </div>
+      )}
+
+      {/* Header */}
+      <div style={C.hdr}>
+        <div style={C.logo}>AudioX</div>
+        <div style={{fontSize:11,color:"#94A3B8",fontWeight:600}}>{recordings.length} recordings</div>
+      </div>
+
+      {/* ── RECORD ── */}
+      {screen==="home"&&(
+        <div className="fadein" style={{maxWidth:600,margin:"0 auto",padding:"12px 16px"}}>
+
+          {demoMode&&(
+            <div style={{...C.card,background:"#FFF8EC",padding:"12px 16px",display:"flex",gap:10,alignItems:"center",marginBottom:12}}>
+              <span style={{fontSize:18}}>🖥️</span>
+              <div>
+                <div style={{fontWeight:700,color:"#B45309",fontSize:12}}>Demo Mode</div>
+                <div style={{fontSize:11,color:"#92400E"}}>Mic blocked in browser. Deploy & open online for real mic!</div>
+              </div>
+            </div>
+          )}
+
+          {/* Record Card */}
+          <div style={C.card}>
+            <div style={{textAlign:"center",fontSize:11,color:"#94A3B8",fontWeight:700,letterSpacing:1.5,textTransform:"uppercase",marginBottom:8}}>
+              {isRecording?(isPaused?"⏸ Paused":"● Recording"):"Ready to Record"}
+            </div>
+            <WaveformBars isRecording={isRecording&&!isPaused} analyser={analyser}/>
+            <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:10,margin:"20px 0 14px"}}>
+              <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:42,color:"#1E293B",letterSpacing:2}}>{fmt(timer)}</div>
+              <div style={{fontSize:11,color:"#94A3B8",letterSpacing:1,textTransform:"uppercase",marginTop:-6}}>
+                {isRecording?(isPaused?"paused":"recording"):"tap to start"}
+              </div>
+              <button className={isRecording?"pulse-anim":""} style={C.recBtn(isRecording)}
+                onClick={isRecording?stopRecording:startRecording}>
+                {isRecording?"⏹":"🎙"}
+              </button>
+              {isRecording&&(
+                <div style={{display:"flex",gap:12,marginTop:4}}>
+                  <button style={C.ctrlBtn(isPaused?"#06D6A0":"#FF8E53")} onClick={togglePause}>{isPaused?"▶":"⏸"}</button>
+                  <button style={C.ctrlBtn("#FF6B6B")} onClick={stopRecording}>⏹</button>
+                </div>
+              )}
+            </div>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",paddingTop:12,borderTop:"1px solid #F1F5F9"}}>
+              <div>
+                <div style={{fontSize:13,fontWeight:600,color:"#334155"}}>🔇 Noise Reduction</div>
+                <div style={{fontSize:11,color:"#94A3B8"}}>Removes hum & background noise</div>
+              </div>
+              <Toggle on={noiseRed} onChange={setNoiseRed} disabled={isRecording}/>
+            </div>
+          </div>
+
+          {/* Style */}
+          <div style={C.card}>
+            <div style={C.sec}>🎨 Sound Style</div>
+            <div style={{display:"flex",gap:7,flexWrap:"wrap",marginBottom:12}}>
+              {STYLES.map(st=>(
+                <button key={st.name} style={C.pill(activeStyle===st.name,st.color)} onClick={()=>setActiveStyle(st.name)}>
+                  {activeStyle===st.name?"✓ ":""}{st.name}
+                </button>
+              ))}
+            </div>
+            <div style={{display:"flex",padding:"10px 14px",background:"#F8FAFC",borderRadius:12}}>
+              {["bass","mid","treble"].map(k=>{
+                const v=STYLE_EQ[activeStyle][k],c=STYLES.find(s=>s.name===activeStyle)?.color||"#7B68EE";
+                return(
+                  <div key={k} style={{flex:1,textAlign:"center"}}>
+                    <div style={{fontSize:10,color:"#94A3B8",fontWeight:700,textTransform:"uppercase"}}>{k}</div>
+                    <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:14,marginTop:2,color:v>0?"#06D6A0":v<0?"#FF6B6B":"#94A3B8"}}>
+                      {v>0?"+":""}{v}dB
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Import */}
+          <div style={{...C.card,padding:"14px 18px"}}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+              <div>
+                <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:14,color:"#1E293B"}}>📂 Import Audio</div>
+                <div style={{fontSize:11,color:"#94A3B8"}}>MP3, WAV, M4A — any audio file</div>
+              </div>
+              <button onClick={()=>fileInputRef.current?.click()} disabled={importing}
+                style={{padding:"8px 16px",borderRadius:12,border:"none",cursor:"pointer",
+                  background:"linear-gradient(90deg,#45B7D1,#06D6A0)",color:"#fff",fontWeight:700,fontSize:13}}>
+                {importing?"…":"Import"}
+              </button>
+            </div>
+          </div>
+
+          {/* Recent */}
+          {recordings.length>0&&(
+            <div style={C.card}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+                <div style={C.sec}>🕐 Recent</div>
+                <button style={{background:"none",border:"none",color:"#7B68EE",fontWeight:600,fontSize:13,cursor:"pointer"}}
+                  onClick={()=>setScreen("library")}>See all →</button>
+              </div>
+              {recordings.slice(0,3).map(rec=>{
+                const pct=Math.min(100,((playProgress[rec.id]||0)/Math.max(rec.duration,1))*100);
+                return(
+                  <div key={rec.id} style={C.recCard(rec.color)} onClick={()=>setPlayerRec(rec)}>
+                    <MiniWave color={rec.color} seed={rec.seed||0}/>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:13,color:"#1E293B",
+                        overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{rec.name}</div>
+                      <div style={{fontSize:11,color:"#94A3B8",marginTop:1}}>{fmtD(rec.duration)} · {rec.style}</div>
+                      {playingId===rec.id&&(
+                        <div style={{height:3,background:"#E2E8F0",borderRadius:99,marginTop:4,overflow:"hidden"}}>
+                          <div style={{width:`${pct}%`,height:"100%",background:rec.color,transition:"width .1s"}}/>
+                        </div>
+                      )}
+                    </div>
+                    <button style={C.playBtn(rec.color)} onClick={e=>{e.stopPropagation();togglePlay(rec);}}>
+  {playingId===rec.id?"⏸":"▶"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── LIBRARY ── */}
+      {screen==="library"&&(
+        <div className="fadein" style={{maxWidth:600,margin:"0 auto",padding:"12px 16px"}}>
+          <div style={C.card}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
+              <div style={C.sec}>📁 Library</div>
+              <button onClick={()=>fileInputRef.current?.click()}
+                style={{padding:"7px 13px",borderRadius:10,border:"none",cursor:"pointer",
+                  background:"linear-gradient(90deg,#45B7D1,#06D6A0)",color:"#fff",fontWeight:700,fontSize:12}}>
+                📂 Import
+              </button>
+            </div>
+            <input placeholder="🔍  Search name, style, tag…" value={searchQ}
+              onChange={e=>setSearchQ(e.target.value)} style={C.search}
+              onFocus={e=>e.target.style.borderColor="#7B68EE"}
+              onBlur={e=>e.target.style.borderColor="#E2E8F0"}/>
+            <div style={C.sub}>{filtered.length} recording{filtered.length!==1?"s":""}</div>
+
+            {filtered.length===0?(
+              <div style={{textAlign:"center",padding:"40px 0",color:"#CBD5E1"}}>
+                <div style={{fontSize:48,marginBottom:10}}>{searchQ?"🔍":"🎙️"}</div>
+                <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:17}}>
+                  {searchQ?"No results":"No recordings yet"}
+                </div>
+              </div>
+            ):filtered.map(rec=>{
+              const pct=Math.min(100,((playProgress[rec.id]||0)/Math.max(rec.duration,1))*100);
+              return(
+                <div key={rec.id} style={C.recCard(rec.color)}>
+                  <div onClick={()=>setPlayerRec(rec)} style={{cursor:"pointer"}}>
+                    <MiniWave color={rec.color} seed={rec.seed||0}/>
+                  </div>
+                  <div style={{flex:1,minWidth:0}} onClick={()=>setPlayerRec(rec)}>
+                    <div style={{display:"flex",alignItems:"center",gap:5,flexWrap:"wrap"}}>
+                      <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:13,color:"#1E293B",
+                        overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:130}}>{rec.name}</div>
+                      {rec.enhanced&&<span style={{fontSize:9,background:"linear-gradient(90deg,#7B68EE,#C77DFF)",color:"#fff",borderRadius:6,padding:"1px 5px",fontWeight:700}}>✨</span>}
+                      {rec.imported&&<span style={{fontSize:9,background:"#EFF6FF",color:"#3B82F6",borderRadius:6,padding:"1px 5px",fontWeight:700}}>📂</span>}
+                    </div>
+                    <div style={{fontSize:11,color:"#94A3B8"}}>{fmtD(rec.duration)} · {rec.style}</div>
+                    {(rec.tags||[]).length>0&&(
+                      <div style={{marginTop:3,display:"flex",gap:3,flexWrap:"wrap"}}>
+                        {rec.tags.map(t=>{const tobj=ALL_TAGS.find(x=>x.name===t);return tobj&&(
+                          <span key={t} style={{fontSize:9,padding:"1px 6px",borderRadius:99,background:tobj.color+"22",color:tobj.color,fontWeight:700}}>
+                            {tobj.icon} {t}
+                          </span>
+                        );})}</div>
+                    )}
+                    {playingId===rec.id&&(
+                      <div style={{height:3,background:"#E2E8F0",borderRadius:99,marginTop:4,overflow:"hidden"}}>
+                        <div style={{width:`${pct}%`,height:"100%",background:rec.color,transition:"width .1s"}}/>
+                      </div>
+                    )}
+                  </div>
+                  <button style={C.playBtn(rec.color)} onClick={()=>togglePlay(rec)}>{playingId===rec.id?"⏸":"▶"}</button>
+                  <button style={C.iconBtn("#F0F4FF","#7B68EE")} onClick={()=>openEdit(rec)}>✏️</button>
+                  <button style={C.iconBtn("#F0FFF8","#06D6A0")} onClick={()=>downloadRec(rec)}>⬇️</button>
+                  <button style={C.iconBtn("#F0F9FF","#45B7D1")} onClick={()=>shareRec(rec)}>📤</button>
+                  <button style={C.iconBtn("#FFF1F1","#FF6B6B")} onClick={()=>deleteRec(rec.id)}>🗑</button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {/* ── STATS ── */}
+      {screen==="stats"&&(
+        <div className="fadein" style={{maxWidth:600,margin:"0 auto",padding:"12px 16px"}}>
+          <div style={C.card}>
+            <div style={C.sec}>📊 Your Stats</div>
+            <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:12}}>
+              {[
+                {label:"Total",val:stats.total,unit:"recordings",color:"#7B68EE"},
+                {label:"Duration",val:fmtD(stats.totalSec),unit:"total",color:"#06D6A0"},
+                {label:"Enhanced",val:stats.enhanced,unit:"processed",color:"#C77DFF"},
+                {label:"Top Style",val:stats.topStyle?stats.topStyle[0]:"—",unit:stats.topStyle?`${stats.topStyle[1]}x used`:"",color:"#FF8E53"},
+              ].map(s=>(
+                <div key={s.label} style={{...C.statCard(s.color),minWidth:"44%"}}>
+                  <div style={{fontSize:11,color:s.color,fontWeight:700,letterSpacing:0.5,textTransform:"uppercase"}}>{s.label}</div>
+                  <div style={{fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:22,color:"#1E293B",marginTop:4}}>{s.val}</div>
+                  <div style={{fontSize:11,color:"#94A3B8",marginTop:2}}>{s.unit}</div>
+                </div>
+              ))}
+            </div>
+            {Object.keys(stats.tagCount).length>0&&(
+              <>
+                <div style={{fontSize:13,fontWeight:700,color:"#334155",marginBottom:8}}>🏷️ Tag Usage</div>
+                {Object.entries(stats.tagCount).sort((a,b)=>b[1]-a[1]).map(([tag,count])=>{
+                  const tobj=ALL_TAGS.find(x=>x.name===tag);
+                  const pct=Math.round((count/stats.total)*100);
+                  return tobj&&(
+                    <div key={tag} style={{marginBottom:8}}>
+                      <div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:3}}>
+                        <span style={{fontWeight:600,color:"#334155"}}>{tobj.icon} {tag}</span>
+                        <span style={{color:"#94A3B8"}}>{count}× ({pct}%)</span>
+                      </div>
+                      <div style={{height:6,background:"#E2E8F0",borderRadius:99,overflow:"hidden"}}>
+                        <div style={{width:`${pct}%`,height:"100%",background:tobj.color,borderRadius:99,transition:"width .5s"}}/>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+            {recordings.length===0&&(
+              <div style={{textAlign:"center",padding:"32px 0",color:"#CBD5E1"}}>
+                <div style={{fontSize:44}}>📊</div>
+                <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,marginTop:8}}>No data yet</div>
+                <div style={{fontSize:13,marginTop:4}}>Start recording to see stats</div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      /* ── BOTTOM NAV ── */}
+      <nav style={C.navBar}>
+        {NAV.map(n=>(
+          <button key={n.id} style={C.navBtn(screen===n.id,n.color)} onClick={()=>setScreen(n.id)}>
+            <span style={C.navIcon(screen===n.id,n.color)}>{n.icon}</span>
+            <span style={C.navLabel(screen===n.id,n.color)}>{n.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {/* ── PLAYER MODAL ── */}
+      {playerRec&&(
+        <div style={C.overlay} onClick={e=>{if(e.target===e.currentTarget)setPlayerRec(null);}}>
+          <div className="slideup" style={C.sheet}>
+            <div style={C.handle}/>
+            {/* Header */}
+            <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16}}>
+              <div style={{width:46,height:46,borderRadius:14,background:playerRec.color+"22",
+                display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>🎵</div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:16,color:"#1E293B",
+                  overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{playerRec.name}</div>
+                <div style={{fontSize:12,color:"#94A3B8"}}>{playerRec.style} · {fmtD(playerRec.duration)}</div>
+              </div>
+              <button onClick={()=>setPlayerRec(null)}
+                style={{width:32,height:32,borderRadius:"50%",border:"none",cursor:"pointer",
+                  background:"#F1F5F9",color:"#64748B",fontSize:16,display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
+            </div>
+
+            {/* Seek Waveform */}
+            <SeekWaveform duration={playerRec.duration} progress={playProgress[playerRec.id]||0}
+              color={playerRec.color} onSeek={handleSeek}/>
+
+            {/* Time */}
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#94A3B8",margin:"4px 0 16px"}}>
+              <span>{fmt(playProgress[playerRec.id]||0)}</span>
+              <span>{fmt(playerRec.duration)}</span>
+            </div>
+            {/* Controls */}
+            <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:16,marginBottom:16}}>
+              <button onClick={()=>skip(-10)}
+                style={{width:42,height:42,borderRadius:"50%",border:"none",cursor:"pointer",
+                  background:"#F1F5F9",color:"#334155",fontSize:13,fontWeight:700,
+                  display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:0}}>
+                <span style={{fontSize:15}}>⏪</span>
+                <span style={{fontSize:9,color:"#94A3B8"}}>10s</span>
+              </button>
+              <button onClick={()=>togglePlay(playerRec)}
+                style={{width:64,height:64,borderRadius:"50%",border:"none",cursor:"pointer",
+                  background:`linear-gradient(135deg,${playerRec.color},${playerRec.color}aa)`,
+                  color:"#fff",fontSize:24,display:"flex",alignItems:"center",justifyContent:"center",
+                  boxShadow:`0 8px 24px ${playerRec.color}55`}}>
+                {playingId===playerRec.id?"⏸":"▶"}
+              </button>
+              <button onClick={()=>skip(10)}
+                style={{width:42,height:42,borderRadius:"50%",border:"none",cursor:"pointer",
+                  background:"#F1F5F9",color:"#334155",fontSize:13,fontWeight:700,
+                  display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column"}}>
+                <span style={{fontSize:15}}>⏩</span>
+                <span style={{fontSize:9,color:"#94A3B8"}}>10s</span>
+              </button>
+            </div>
+
+            {/* Speed */}
+            <div style={{marginBottom:16}}>
+              <div style={{fontSize:11,color:"#94A3B8",fontWeight:700,marginBottom:8,textAlign:"center"}}>PLAYBACK SPEED</div>
+              <div style={{display:"flex",gap:6,justifyContent:"center"}}>
+                {SPEEDS.map(sp=>(
+                  <button key={sp} onClick={()=>changeSpeed(sp)}
+                    style={{padding:"5px 10px",borderRadius:99,border:`1.5px solid ${playSpeed===sp?playerRec.color:"#E2E8F0"}`,
+                      background:playSpeed===sp?playerRec.color:"#fff",color:playSpeed===sp?"#fff":"#64748B",
+                      fontWeight:700,fontSize:12,cursor:"pointer"}}>
+                    {sp}×
+                  </button>
+                ))}
+              </div>
+            </div>
+            {/* Action buttons */}
+            <div style={{display:"flex",gap:8}}>
+              <button style={C.actBtn("#F1F5F9","#64748B")} onClick={()=>{openEdit(playerRec);setPlayerRec(null);}}>✏️ Edit</button>
+              <button style={C.actBtn("linear-gradient(90deg,#06D6A0,#4ECDC4)","#fff")} onClick={()=>downloadRec(playerRec)}>⬇️ Save</button>
+              <button style={C.actBtn("linear-gradient(90deg,#45B7D1,#7B68EE)","#fff")} onClick={()=>shareRec(playerRec)}>📤 Share</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── EDIT MODAL ── */}
+      {editRec&&(
+        <div style={C.overlay} onClick={e=>{if(e.target===e.currentTarget)closeEdit();}}>
+          <div className="slideup" style={C.sheet}>
+            <div style={C.handle}/>
+            <input value={editName} onChange={e=>setEditName(e.target.value)}
+              onFocus={e=>e.target.style.borderColor=editRec.color}
+              onBlur={e=>e.target.style.borderColor="#E2E8F0"}
+              style={{width:"100%",fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:18,color:"#1E293B",
+                border:"2px solid #E2E8F0",borderRadius:12,padding:"10px 14px",outline:"none",marginBottom:14}}/>
+
+            {/* Tabs */}
+            <div style={{display:"flex",gap:4,background:"#F8FAFC",borderRadius:14,padding:4,marginBottom:16}}>
+              {[["eq","🎚️ EQ","#7B68EE"],["trim","✂️ Trim","#FF8E53"],["enhance","✨ Enhance","#C77DFF"],["tags","🏷️ Tags","#06D6A0"]].map(([id,lbl,c])=>(
+                <button key={id} style={C.tabBtn(editTab===id,c)} onClick={()=>setEditTab(id)}>{lbl}</button>
+              ))}
+            </div>
+
+            {/* EQ */}
+            {editTab==="eq"&&(
+              <div>
+                <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
+                  {STYLES.map(st=>(
+                    <button key={st.name} style={{padding:"4px 10px",borderRadius:99,border:`1.5px solid ${st.color}`,
+                      background:"#fff",color:st.color,fontWeight:600,fontSize:11,cursor:"pointer"}}
+                      onClick={()=>setEditEQ({...STYLE_EQ[st.name]})}>
+                      {st.name}
+                    </button>
+                  ))}
+                </div>
+                <div style={{display:"flex",gap:8,padding:"16px",background:"#F8FAFC",borderRadius:18,justifyContent:"space-around"}}>
+                  <EQSlider label="Bass"   value={editEQ.bass}   onChange={v=>setEditEQ(q=>({...q,bass:v}))}   color={editRec.color}/>
+                  <div style={{width:1,background:"#E2E8F0",alignSelf:"stretch",margin:"8px 0"}}/>
+                  <EQSlider label="Mid"    value={editEQ.mid}    onChange={v=>setEditEQ(q=>({...q,mid:v}))}    color={editRec.color}/>
+                  <div style={{width:1,background:"#E2E8F0",alignSelf:"stretch",margin:"8px 0"}}/>
+                  <EQSlider label="Treble" value={editEQ.treble} onChange={v=>setEditEQ(q=>({...q,treble:v}))} color={editRec.color}/>
+                </div>
+                <button onClick={()=>setEditEQ({bass:0,mid:0,treble:0})}
+                  style={{width:"100%",marginTop:8,padding:"8px",borderRadius:12,border:"none",cursor:"pointer",
+                    background:"#F1F5F9",color:"#94A3B8",fontWeight:600,fontSize:12}}>↺ Reset EQ</button>
+              </div>
+            )}
+            {/* Trim */}
+            {editTab==="trim"&&(
+              <div>
+                <TrimWave duration={editRec.duration} start={trimStart} end={trimEnd}
+                  color={editRec.color} onStart={setTrimStart} onEnd={setTrimEnd}/>
+                <button disabled={trimming||(trimStart===0&&trimEnd===editRec.duration)} onClick={applyTrim}
+                  style={{width:"100%",marginTop:12,padding:"11px",borderRadius:14,border:"none",cursor:"pointer",fontWeight:700,fontSize:14,
+                    background:trimming||(trimStart===0&&trimEnd===editRec.duration)?"#E2E8F0":"linear-gradient(90deg,#FF8E53,#FFD166)",
+                    color:trimming||(trimStart===0&&trimEnd===editRec.duration)?"#94A3B8":"#fff"}}>
+                  {trimming?"⏳ Trimming…":"✂️ Apply Trim"}
+                </button>
+              </div>
+            )}
+
+            {/* Enhance */}
+            {editTab==="enhance"&&(
+              <div>
+                <div style={{fontSize:12,color:"#94A3B8",marginBottom:12}}>Real audio processing — HPF + EQ + compression applied to your recording</div>
+                {ENHANCE_PRESETS.map(p=>(
+                  <div key={p.name} style={{padding:"12px",borderRadius:16,border:`2px solid #F1F5F9`,
+                    background:"#F8FAFC",cursor:"pointer",marginBottom:8,display:"flex",alignItems:"center",gap:10}}
+                    onClick={()=>!enhancing&&applyEnhance(p)}>
+                    <div style={{width:36,height:36,borderRadius:12,background:p.color+"22",
+                      display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>{p.icon}</div>
+                    <div style={{flex:1}}>
+                      <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:14,color:"#1E293B"}}>{p.name}</div>
+                      <div style={{fontSize:11,color:"#94A3B8"}}>{p.desc}</div>
+                    </div>
+                    <button disabled={enhancing}
+                      style={{padding:"6px 12px",borderRadius:10,border:"none",cursor:enhancing?"not-allowed":"pointer",
+                        background:enhancing?"#E2E8F0":`linear-gradient(90deg,${p.color},${p.color}bb)`,
+                        color:enhancing?"#94A3B8":"#fff",fontWeight:700,fontSize:12,flexShrink:0}}>
+                      {enhancing?"⏳":"Apply"}
+                    </button>
+                  </div>
+                ))}
+                {enhanceDone&&(
+                  <div style={{padding:"12px",background:"#F0FFF8",borderRadius:14,border:"1.5px solid #06D6A0",
+                    display:"flex",alignItems:"center",gap:8}}>
+                    <span style={{fontSize:20}}>✅</span>
+                    <div>
+                      <div style={{fontWeight:700,color:"#065F46",fontSize:13}}>Enhancement Applied!</div>
+                      <div style={{fontSize:11,color:"#047857"}}>Hit Save or Download.</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {/* Tags */}
+            {editTab==="tags"&&(
+              <div>
+                <div style={{fontSize:12,color:"#94A3B8",marginBottom:12}}>Tap to add or remove tags</div>
+                <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                  {ALL_TAGS.map(t=>{
+                    const active=editTags.includes(t.name);
+                    return(
+                      <button key={t.name} onClick={()=>setEditTags(prev=>active?prev.filter(x=>x!==t.name):[...prev,t.name])}
+                        style={{display:"inline-flex",alignItems:"center",gap:4,padding:"7px 14px",borderRadius:99,
+                          border:`1.5px solid ${active?t.color:"#E2E8F0"}`,
+                          background:active?t.color:"#fff",color:active?"#fff":"#64748B",
+                          fontWeight:600,fontSize:12,cursor:"pointer"}}>
+                        {t.icon} {t.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Actions */}
+            <div style={{display:"flex",gap:8,marginTop:18}}>
+              <button style={C.actBtn("#F1F5F9","#64748B")} onClick={closeEdit}>Cancel</button>
+              <button style={C.actBtn("linear-gradient(90deg,#06D6A0,#4ECDC4)","#fff")} onClick={()=>downloadRec(editRec)}>⬇️ Save</button>
+              <button style={C.actBtn("linear-gradient(90deg,#7B68EE,#C77DFF)","#fff")} onClick={saveEdit}>💾 Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
